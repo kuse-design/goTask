@@ -2,14 +2,13 @@ package main
 
 import "C"
 import (
-	"net/http"
+	"gotask/routes"
 
 	"github.com/gin-gonic/gin"
 )
 
 func main() {
 	r := gin.Default()
-	r.GET("/", func(c *gin.Context) {})
-	C.JSON(http.StatusOK, gin.H{"message": "pong"})
+	routes.SetupRoutes(r)
 	r.Run("8080")
 }
