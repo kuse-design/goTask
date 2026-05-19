@@ -3,62 +3,127 @@ package handlers
 import (
 	"net/http"
 	"strconv"
-	"sync"
-	"time"
+	"gotask/db"
+	"gotask/models"
 
 	"github.com/gin-gonic/gin"
-	"gotask/models"
-)
-
-var (
-	tasks  []models.Task
-	nextID unit = 1
-	mu     sync.Mutex
 )
 
 func GetTasks(c *gin.Context) {
-	mu.Lock()
-	defer mu.Unlock()
-	c.JSON(http.StatusOK, gin.H{"data": tasks})
+	var tasks []models.Task
+	var total int64
+
+	
+	page := 1
+	limit := 10
+
+	if p, err := strconv.Atoi(c.Query("page")); err == nil && p > 0 {
+		page = p
+	}
+	if l, err := strconv.Atoi(c.Query("limit")); err == nil && l > 0 {
+		limit = l
+	}
+
+	offset := (page - 1) * limit
+
+
+	query := db.DB.Model(&models.Task{})
+	if status := c.Query("status"); status != "" {
+		query = query.Where("status = ?", status)
+	}
+
+	
+	query.Count(&total)
+
+
+	if err := query.Offset(offset).Limit(limit).Find(&tasks).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+user, _ := c.MustGet("currentUser").(models.User)
+db.DB.Where("user_id = ?", user.ID).Find(&tasks)
+
+
+	c.JSON(http.StatusOK, gin.H{
+		"data":  tasks,
+		"page":  page,
+		"limit": limit,
+		"total": total,
+	})
 }
+
 func CreateTask(c *gin.Context) {
 	var input models.CreateTaskInput
-
 	if err := c.ShouldBindJSON(&input); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-
-	mu.Lock()
-	defer mu.Unlock()
-
-	newTask := models.Task{
-		ID:          nextID,
+	user, _ := c.MustGet("currentUser").(models.User)
+	task := models.Task{
 		Title:       input.Title,
 		Description: input.Description,
-		Status:      models.StatusPending,
-		CreateAt:    time.Now(),
+		UserID:      user.ID,   
 	}
-	nextID++
-	tasks = append(tasks, newTask)
 
-	c.JSON(http.StatusCreated, gin.H{"data": newTask})
+
+	if err := db.DB.Create(&task).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	
+	c.JSON(http.StatusCreated, gin.H{"data": task})
 }
 
 func GetTask(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.ParseUint(idStr, 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"()})
+	var task models.Task
+	if err := db.DB.First(&task, c.Param("id")).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
 		return
 	}
-	mu.Lock()
-	defer mu.Unlock()
+user, _ := c.MustGet("currentUser").(models.User)
 
-	for _, task := range tasks {
-		if t.ID == unit(id) {
-			c.JSON(http.StatusOK, gin.H{"data": t})
-		}
+	if task.UserID != user.ID {
+    c.JSON(http.StatusForbidden, gin.H{"error": "not your task"})
+    return
+}
+
+	c.JSON(http.StatusOK, gin.H{"data": task})
+}
+
+func UpdateTask(c *gin.Context) {
+	var task models.Task
+	if err := db.DB.First(&task, c.Param("id")).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
+		return
 	}
-	c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
+
+	var input models.UpdateTaskInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	user, _ := c.MustGet("currentUser").(models.User)
+	if task.UserID != user.ID {
+	c.JSON(http.StatusForbidden, gin.H{"error": "not your task"})
+	return
+}
+
+	db.DB.Model(&task).Updates(input)
+	c.JSON(http.StatusOK, gin.H{"data": task})
+}
+
+func DeleteTask(c *gin.Context) {
+	var task models.Task
+	if err := db.DB.First(&task, c.Param("id")).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "task not found"})
+		return
+	}
+	user, _ := c.MustGet("currentUser").(models.User)
+	if task.UserID != user.ID {
+	c.JSON(http.StatusForbidden, gin.H{"error": "not your task"})
+	return
+}
+	db.DB.Delete(&task)
+	c.JSON(http.StatusNoContent, nil)
 }
